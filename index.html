@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 	<head>
 		<meta charset="utf-8" />
 		<title>three-vrm with VRMA animation</title>
@@ -84,6 +84,19 @@
 				color: #ccc;
 				text-align: center;
 			}
+			.drop-zone {
+				border: 2px dashed #888;
+				border-radius: 8px;
+				padding: 12px;
+				color: #ddd;
+				justify-content: center;
+				text-align: center;
+				transition: border-color 0.2s ease, background 0.2s ease;
+			}
+			.drop-zone.drag-over {
+				border-color: #6a82fb;
+				background: rgba(106, 130, 251, 0.25);
+			}
 		</style>
 	</head>
 
@@ -91,26 +104,27 @@
 		<div class="controls">
 			<div>
 				<label>VRM Model:</label>
-				<span>sample.vrm</span>
+				<span id="vrmModelName">sample.vrm</span>
 			</div>
+			<div class="drop-zone" id="dropZone">Drop a .vrm file here</div>
 			<div id="vrmaButtons">
 				<label>VRMA Animations:</label>
-				<button class="vrma-btn" disabled>Angry</button>
-				<button class="vrma-btn" disabled>Blush</button>
-				<button class="vrma-btn" disabled>Clapping</button>
-				<button class="vrma-btn" disabled>Goodbye</button>
-				<button class="vrma-btn" disabled>Jump</button>
-				<button class="vrma-btn" disabled>LookAround</button>
-				<button class="vrma-btn" disabled>Relax</button>
-				<button class="vrma-btn" disabled>Sad</button>
-				<button class="vrma-btn" disabled>Sleepy</button>
-				<button class="vrma-btn" disabled>Surprised</button>
-				<button class="vrma-btn" disabled>Thinking</button>
+				<button type="button" class="vrma-btn" disabled>Angry</button>
+				<button type="button" class="vrma-btn" disabled>Blush</button>
+				<button type="button" class="vrma-btn" disabled>Clapping</button>
+				<button type="button" class="vrma-btn" disabled>Goodbye</button>
+				<button type="button" class="vrma-btn" disabled>Jump</button>
+				<button type="button" class="vrma-btn" disabled>LookAround</button>
+				<button type="button" class="vrma-btn" disabled>Relax</button>
+				<button type="button" class="vrma-btn" disabled>Sad</button>
+				<button type="button" class="vrma-btn" disabled>Sleepy</button>
+				<button type="button" class="vrma-btn" disabled>Surprised</button>
+				<button type="button" class="vrma-btn" disabled>Thinking</button>
 			</div>
 			<div>
-				<button id="playBtn" disabled>Play</button>
-				<button id="pauseBtn" disabled>Pause</button>
-				<button id="stopBtn" disabled>Stop</button>
+				<button type="button" id="playBtn" disabled>Play</button>
+				<button type="button" id="pauseBtn" disabled>Pause</button>
+				<button type="button" id="stopBtn" disabled>Stop</button>
 			</div>
 			<div class="status" id="status">VRMモデルを読み込み中...</div>
 		</div>
@@ -139,6 +153,8 @@
 			const pauseBtn = document.getElementById('pauseBtn');
 			const stopBtn = document.getElementById('stopBtn');
 			const statusDiv = document.getElementById('status');
+			const vrmModelName = document.getElementById('vrmModelName');
+			const dropZone = document.getElementById('dropZone');
 
 			// --- Three.js Setup ---
 			const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -170,6 +186,7 @@
 			let currentMixer = undefined;
 			let currentAction = undefined;
 			let vrmaAnimationClip = undefined; // Store the final THREE.AnimationClip
+			let currentVrmObjectUrl = undefined;
 
 			// --- GLTF Loader with VRM and VRMA Plugins ---
 			const loader = new GLTFLoader();
@@ -205,7 +222,7 @@
 			 * @param {string} url The URL of the VRM file.
 			 * @returns {Promise<any>} A promise that resolves with the loaded VRM.
 			 */
-			async function loadVRM(url) {
+			async function loadVRM(url, fileName = 'sample.vrm') {
 				try {
 					statusDiv.textContent = 'VRMモデルを読み込み中...';
 					
@@ -214,6 +231,7 @@
 							url,
 							(gltf) => {
 								const vrm = gltf.userData.vrm;
+								const previousVrmObjectUrl = currentVrmObjectUrl;
 
 								// Apply performance optimizations
 								VRMUtils.removeUnnecessaryVertices( gltf.scene );
@@ -228,7 +246,11 @@
 								// Remove previous VRM if one is loaded
 								if (currentVrm) {
 									scene.remove(currentVrm.scene);
-									currentVrm.dispose(); // Dispose of the previous VRM
+									if (typeof currentVrm.dispose === 'function') {
+										currentVrm.dispose(); // Dispose of the previous VRM
+									} else {
+										VRMUtils.deepDispose(currentVrm.scene);
+									}
 								}
 
 								scene.add( vrm.scene );
@@ -237,15 +259,25 @@
 								
 								// Create a new AnimationMixer for the current VRM
 								currentMixer = new THREE.AnimationMixer( vrm.scene );
+								currentAction = undefined;
+								vrmaAnimationClip = undefined;
+								vrmModelName.textContent = fileName;
+								currentVrmObjectUrl = url.startsWith('blob:') ? url : undefined;
+								if (previousVrmObjectUrl && previousVrmObjectUrl !== currentVrmObjectUrl) {
+									URL.revokeObjectURL(previousVrmObjectUrl);
+								}
 								
 								statusDiv.textContent = 'VRMモデルの読み込みが完了しました！';
 								console.log( 'VRM loaded:', vrm );
+								updateButtons();
 								
 								resolve(vrm);
 							},
 							(progress) => {
-								const percent = (100.0 * ( progress.loaded / progress.total )).toFixed(1);
-								statusDiv.textContent = `VRMモデルを読み込み中... ${percent}%`;
+								if (progress.total > 0) {
+									const percent = (100.0 * ( progress.loaded / progress.total )).toFixed(1);
+									statusDiv.textContent = `VRMモデルを読み込み中... ${percent}%`;
+								}
 							},
 							(error) => {
 								console.error('Error loading VRM:', error);
@@ -257,6 +289,21 @@
 				} catch (error) {
 					console.error('Error in loadVRM:', error);
 					statusDiv.textContent = 'VRMモデルの読み込み中にエラーが発生しました';
+				}
+			}
+
+			async function loadDroppedVRM(file) {
+				if (!file.name.toLowerCase().endsWith('.vrm')) {
+					statusDiv.textContent = 'VRMファイル（.vrm）をドロップしてください。';
+					return;
+				}
+
+				const objectUrl = URL.createObjectURL(file);
+				try {
+					await loadVRM(objectUrl, file.name);
+				} catch (error) {
+					URL.revokeObjectURL(objectUrl);
+					console.error('Error loading dropped VRM:', error);
 				}
 			}
 
@@ -416,6 +463,35 @@
 			pauseBtn.addEventListener('click', pauseAnimation);
 			stopBtn.addEventListener('click', stopAnimation);
 
+			['dragenter', 'dragover'].forEach((eventName) => {
+				dropZone.addEventListener(eventName, (event) => {
+					event.preventDefault();
+					dropZone.classList.add('drag-over');
+				});
+			});
+
+			dropZone.addEventListener('dragleave', () => {
+				dropZone.classList.remove('drag-over');
+			});
+
+			dropZone.addEventListener('drop', async (event) => {
+				event.preventDefault();
+				dropZone.classList.remove('drag-over');
+
+				const file = event.dataTransfer.files[0];
+				if (file) {
+					await loadDroppedVRM(file);
+				}
+			});
+
+			window.addEventListener('dragover', (event) => {
+				event.preventDefault();
+			});
+
+			window.addEventListener('drop', (event) => {
+				event.preventDefault();
+			});
+
 			window.addEventListener('resize', () => {
 				camera.aspect = window.innerWidth / window.innerHeight;
 				camera.updateProjectionMatrix();
@@ -455,7 +531,7 @@
 			// --- Initial Load ---
 			// Load the fixed VRM model when the page loads
 			window.addEventListener('DOMContentLoaded', async () => {
-				await loadVRM(VRM_MODEL_URL);
+				await loadVRM(VRM_MODEL_URL, 'sample.vrm');
 				updateButtons(); // Update button states after VRM is loaded
 			});
 		</script>
